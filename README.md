@@ -163,7 +163,11 @@ An empty value disables the feature. Only a signed-in customer with an ID synced
 the copy button in My Account. The configured destination must support this identifier for attribution;
 Magento only constructs and copies the link. It does not track conversions, issue rewards or send emails.
 
-Storefront scripts use session-authenticated POST routes `/loyalty/cart/add` and `/loyalty/discount/claim`. The `/loyaltyshop/` aliases remain supported. Prefer a valid Magento `form_key`; same-origin Magento AJAX requests remain compatible.
+Storefront scripts use session-authenticated POST routes `loyalty/cart/add` and `loyalty/discount/claim`. The `loyaltyshop/` aliases remain supported. Prefer a valid Magento `form_key`; same-origin Magento AJAX requests remain compatible.
+
+Generate both URLs in the active store with Magento's `$block->getUrl('loyalty/cart/add', ['_nosid' => true])` and `$block->getUrl('loyalty/discount/claim', ['_nosid' => true])`. Do not hardcode a leading slash: a French storefront may require `/fr/loyalty/cart/add/`.
+
+For legacy root-relative POSTs, a same-origin Referer matching a unique active store path on the current website triggers a temporary HTTP 307 redirect before the controller mutates a cart. Clients must follow redirects and preserve the POST body. Explicit paths and `___store` take precedence. With no referring path, ambiguous URLs or another origin, Magento's original store selection applies. Use generated URLs rather than relying on this fallback.
 
 ## Cron Jobs
 
