@@ -58,7 +58,7 @@ class LoyaltyOrderItems
         $markedIds = array_fill_keys($markedIds, true);
         $markedQuotes = array_fill_keys($markedQuotes, true);
         foreach ($pending as $key => $item) {
-            if (isset($markedIds[$item->getId()]) || isset($markedQuotes[$item->getQuoteItemId()])) {
+            if (isset($markedIds[(int) $item->getId()]) || isset($markedQuotes[(int) $item->getQuoteItemId()])) {
                 $matched[$key] = $item;
             }
         }

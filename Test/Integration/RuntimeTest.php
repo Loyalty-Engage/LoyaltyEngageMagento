@@ -80,7 +80,6 @@ class RuntimeTest extends TestCase
         $helper = self::$om->get(Data::class);
         // In-memory scoped fixture: no tenant configuration is persisted or cached.
         $property = new \ReflectionProperty(\Magento\Framework\App\Helper\AbstractHelper::class, 'scopeConfig');
-        $property->setAccessible(true);
         $original = $property->getValue($helper);
         $config = self::$om->create(\Magento\Framework\App\MutableScopeConfig::class);
         $config->setValue('loyalty/general/module_enable', 1, 'store', $this->storeId);
