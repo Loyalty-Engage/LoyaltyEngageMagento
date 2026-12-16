@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.11] - 2026-12-16
+
+### Changed
+- Allow PHP 8.5 for compatible Magento versions, including Magento 2.4.9.
+
+### Fixed
+- Avoid deprecated null array keys when checking redemption markers for items without order or quote item IDs.
+
 ## [2.6.10] - 2026-11-20
 
 ### Added
