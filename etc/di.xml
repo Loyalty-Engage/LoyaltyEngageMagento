@@ -18,6 +18,9 @@
     <type name="Magento\Sales\Model\Order\Invoice">
         <plugin name="loyaltyshop_wallet_invoice_actions" type="LoyaltyEngage\LoyaltyShop\Plugin\Wallet\InvoiceActions"/>
     </type>
+    <type name="Magento\Sales\Model\Order\CreditmemoFactory">
+        <plugin name="loyaltyshop_invoice_refund_quantity" type="LoyaltyEngage\LoyaltyShop\Plugin\InvoiceRefundQuantity"/>
+    </type>
     <type name="Magento\Sales\Model\Service\CreditmemoService">
         <plugin name="loyaltyshop_wallet_refund_actions" type="LoyaltyEngage\LoyaltyShop\Plugin\Wallet\RefundActions"/>
     </type>
