@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [2.6.12] - Unreleased
+## [2.6.12] - 2026-12-22
 
 ### Fixed
 - Verify a rejected gift removal (HTTP 400) against the customer's store-specific Loyalty Engage cart. Resolve the event only when a consistent cart confirms the SKU is absent.
