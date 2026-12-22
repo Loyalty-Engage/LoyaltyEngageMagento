@@ -14,6 +14,72 @@ class PhysicalCartReconciler
     {
     }
 
+    public function confirmsRemoval(int $storeId, string $email, string $sku): bool
+    {
+        if ($storeId <= 0 || trim($email) === '' || trim($sku) === '') {
+            return false;
+        }
+        $url = rtrim((string) $this->helper->getApiUrl($storeId), '/') . '/api/v1/loyalty/shop/'
+            . rawurlencode($this->helper->hashEmail($email)) . '/cart';
+        try {
+            $cart = $this->api->readCart($url, $storeId);
+        } catch (\Exception $e) {
+            // Preserve the original DELETE refusal. A failed GET must never schedule a second DELETE.
+            return false;
+        }
+        if (!is_int($cart['reservedCoins'] ?? null) || $cart['reservedCoins'] < 0
+            || !is_int($cart['availableCoins'] ?? null)
+            || !is_array($cart['products'] ?? null) || !array_is_list($cart['products'])) {
+            return false;
+        }
+        $reserved = 0;
+        foreach ($cart['products'] as $product) {
+            if (!is_string($product['sku'] ?? null) || trim($product['sku']) === ''
+                || !is_int($product['quantity'] ?? null) || $product['quantity'] < 1
+                || !is_int($product['coinPrice'] ?? null) || $product['coinPrice'] < 0
+                || strcasecmp(trim($product['sku']), trim($sku)) === 0) {
+                return false;
+            }
+            $reserved += $product['quantity'] * $product['coinPrice'];
+        }
+        return $reserved === $cart['reservedCoins'];
+    }
+
+    /** Recover old 400s on customer retry, without replaying a possibly stale removal. */
+    public function recoverRemoval(Quote $quote, string $sku, int $id): bool
+    {
+        $db = $this->resource->getConnection();
+        $table = $this->resource->getTableName(EventOutbox::TABLE);
+        $storeId = (int) $quote->getStoreId();
+        $where = [
+            'entity_id = ?' => $id,
+            'store_id = ?' => $storeId,
+            'topic = ?' => Queue\FreeProductRemoveConsumer::TOPIC,
+            'status = ?' => 'failed',
+            'aggregate_key = ?' => hash('sha256', $storeId . ':' . $quote->getId() . ':' . $sku),
+        ];
+        $select = $db->select()->from($table, ['payload', 'last_error']);
+        foreach ($where as $condition => $value) {
+            $select->where($condition, $value);
+        }
+        $row = $db->fetchRow($select);
+        if (!$row || !preg_match('/^Loyalty Engage (?:returned HTTP 400(?:: [A-Z0-9_]+)?|rejected the request: [A-Z0-9_]+)$/D', (string) $row['last_error'])) {
+            return false;
+        }
+        $payload = json_decode($row['payload'], true);
+        $email = (string) $quote->getCustomerEmail();
+        if ((int) ($payload['store_id'] ?? 0) !== $storeId
+            || (int) ($payload['quote_id'] ?? 0) !== (int) $quote->getId()
+            || ($payload['sku'] ?? null) !== $sku || ($payload['email'] ?? null) !== $email
+            || !$this->confirmsRemoval($storeId, $email, $sku)) {
+            return false;
+        }
+        $where['last_error = ?'] = $row['last_error'];
+        return $db->update($table, [
+            'status' => 'sent', 'sent_at' => gmdate('Y-m-d H:i:s'), 'last_error' => null,
+        ], $where) === 1;
+    }
+
     public function confirm(Quote $quote, string $sku, string $key): ?array
     {
         if (!$quote->getIsActive() || $this->hasConflict($quote, $sku, $key)) {

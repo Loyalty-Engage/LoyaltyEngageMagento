@@ -169,6 +169,14 @@ Generate both URLs in the active store with Magento's `$block->getUrl('loyalty/c
 
 For legacy root-relative POSTs, a same-origin Referer matching a unique active store path on the current website triggers a temporary HTTP 307 redirect before the controller mutates a cart. Clients must follow redirects and preserve the POST body. Explicit paths and `___store` take precedence. With no referring path, ambiguous URLs or another origin, Magento's original store selection applies. Use generated URLs rather than relying on this fallback.
 
+## Gift removal recovery
+
+Starting with 2.6.12, an HTTP 400 from `DELETE /cart/remove` triggers one read-only cart check for the same store and contact. A complete cart with consistent reserved coins and no matching SKU counts as delivered (`sent`). A failed or inconclusive check leaves the original removal failed. A pending removal still waits for the delivery cron.
+
+Existing HTTP 400 failures are checked on the next eligible attempt to add that SKU to the same quote. No batch replay or schema migration is required. This is not a coin refund: Magento verifies the remote state; it does not change it during recovery.
+
+If the SKU is still present or the cart cannot be verified, inspect `bin/magento loyalty:events` and the remote cart. Compare the store, contact, SKU, quantity and any newer reservations before intervening. Do not blindly retry or delete the event: the remote cart has no per-reservation ID. The CLI retry option uses the outbox entity ID, not the quote item ID (`removal_id`).
+
 ## Cron Jobs
 
 The module includes the following cron jobs:

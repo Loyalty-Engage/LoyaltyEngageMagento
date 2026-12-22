@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.6.12] - 2026-12-22
+
+### Fixed
+- Verify a rejected gift removal (HTTP 400) against the customer's store-specific Loyalty Engage cart. Resolve the event only when a consistent cart confirms the SKU is absent.
+- Recheck previous HTTP 400 removals when the customer retries the same gift in the same cart. No manual SQL reset or repeated DELETE is needed when the gift is already gone.
+- Keep pending and failed removals distinct and guard manual retries against concurrent recovery.
+
 ## [2.6.11] - 2026-12-16
 
 ### Changed

@@ -260,7 +260,11 @@ class LoyaltyCart implements LoyaltyCartInterface
                 ->where('aggregate_key = ?', hash('sha256', $quote->getStoreId() . ':' . $quote->getId() . ':' . $sku))
                 ->order('entity_id DESC')->limit(1));
             if ($row) {
-                if ($row['status'] !== 'sent') {
+                if ($row['status'] === 'failed') {
+                    if (!$this->physicalReconciler->recoverRemoval($quote, $sku, (int) $row['entity_id'])) {
+                        throw new LocalizedException(__('We could not verify the previous removal. Please contact the shop.'));
+                    }
+                } elseif ($row['status'] !== 'sent') {
                     throw new LocalizedException(__('The previous removal is still being synchronized. Please retry later.'));
                 }
                 $cycle = (int) $row['entity_id'];

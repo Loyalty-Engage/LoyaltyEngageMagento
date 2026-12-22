@@ -6,6 +6,8 @@ namespace LoyaltyEngage\LoyaltyShop\Model\Queue;
 
 use LoyaltyEngage\LoyaltyShop\Service\AbstractConsumer;
 use LoyaltyEngage\LoyaltyShop\Service\ApiClient;
+use LoyaltyEngage\LoyaltyShop\Service\ApiException;
+use LoyaltyEngage\LoyaltyShop\Model\PhysicalCartReconciler;
 use LoyaltyEngage\LoyaltyShop\Helper\Data;
 use LoyaltyEngage\LoyaltyShop\Logger\Logger as LoyaltyLogger;
 
@@ -28,11 +30,12 @@ class FreeProductRemoveConsumer extends AbstractConsumer
      *
      * @param Data $helper
      * @param ApiClient $apiClient
-     * @param LoggerInterface $logger
+     * @param PhysicalCartReconciler $reconciler
      */
     public function __construct(
         Data $helper,
-        ApiClient $apiClient
+        ApiClient $apiClient,
+        private PhysicalCartReconciler $reconciler
     ) {
         parent::__construct($helper);
         $this->apiClient = $apiClient;
@@ -87,14 +90,23 @@ class FreeProductRemoveConsumer extends AbstractConsumer
             );
 
         } catch (\Exception $e) {
+            $context = [
+                'store_id' => $storeId, 'quote_id' => $payload['quote_id'] ?? null,
+                'removal_id' => $payload['removal_id'] ?? null, 'sku' => $payload['sku'],
+                'error' => $e->getMessage(),
+            ];
+            if ($e instanceof ApiException && $e->getCode() === 400
+                && $this->reconciler->confirmsRemoval($storeId, $email, $payload['sku'])) {
+                $this->helper->log('info', LoyaltyLogger::COMPONENT_QUEUE, LoyaltyLogger::ACTION_SUCCESS,
+                    'Removal confirmed by loyalty cart after HTTP 400.', $context);
+                return;
+            }
             $this->helper->log(
                 'error',
                 LoyaltyLogger::COMPONENT_QUEUE,
                 LoyaltyLogger::ACTION_ERROR,
                 sprintf('FreeProductRemove Failed (SKU: %s)', $payload['sku']),
-                [
-                    'error' => $e->getMessage()
-                ]
+                $context
             );
             throw $e;
         }
