@@ -135,6 +135,36 @@ class ApiClientTest extends TestCase
         self::assertFalse((new ApiException('unauthorized', 401))->isRetryable());
     }
 
+    public function testCartCheckRequiresARealJsonListAndCompleteResponse(): void
+    {
+        foreach ([[200, '{}'], [200, '{"products":{}}'], [206, '{"products":[]}']] as [$status, $body]) {
+            $curl = $this->createMock(Curl::class);
+            $curl->method('getStatus')->willReturn($status);
+            $curl->method('getBody')->willReturn($body);
+            try {
+                (new ApiClient($curl, new Json(), $this->helper()))->readCart('https://example.test/cart', 20);
+                self::fail('Unreliable cart accepted');
+            } catch (ApiException $error) {
+                self::assertSame(502, $error->getCode());
+            }
+        }
+    }
+
+    public function testUnknownMachineCodeIsLoggedWithoutExposingFreeText(): void
+    {
+        foreach (['PRODUCT_NOT_IN_CART' => ': PRODUCT_NOT_IN_CART', 'No item for x@example.com' => ''] as $reason => $suffix) {
+            $curl = $this->createMock(Curl::class);
+            $curl->method('getStatus')->willReturn(400);
+            $curl->method('getBody')->willReturn(json_encode(['message' => $reason]));
+            try {
+                (new ApiClient($curl, new Json(), $this->helper()))->delete('https://example.test/cart/remove', [], 20);
+                self::fail('Expected HTTP 400');
+            } catch (ApiException $error) {
+                self::assertSame('Loyalty Engage returned HTTP 400' . $suffix, $error->getMessage());
+            }
+        }
+    }
+
     private function helper(): Data
     {
         $helper = $this->createMock(Data::class);

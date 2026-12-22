@@ -58,8 +58,13 @@ class EventsCommand extends Command
                     throw $e;
                 }
             } else {
-                $db->update($table, ['status' => 'pending', 'attempts' => 0,
-                    'available_at' => gmdate('Y-m-d H:i:s'), 'last_error' => null], ['entity_id = ?' => $id]);
+                $updated = $db->update($table, ['status' => 'pending', 'attempts' => 0,
+                    'available_at' => gmdate('Y-m-d H:i:s'), 'last_error' => null],
+                    ['entity_id = ?' => $id, 'status = ?' => 'failed']);
+                if (!$updated) {
+                    $output->writeln('<error>Event already changed; not requeued.</error>');
+                    return 1;
+                }
             }
             $output->writeln('Event queued for the next delivery cron.');
         }

@@ -82,6 +82,10 @@ class ApiClient
             if (is_string($reason) && ApiRejectionException::isKnownReason($reason)) {
                 throw new ApiRejectionException($reason);
             }
+            // Retain machine codes for diagnostics, never the raw response or free text.
+            if (is_string($reason) && preg_match('/^[A-Z][A-Z0-9_]{1,79}$/D', $reason)) {
+                throw new ApiException('Loyalty Engage returned HTTP 400: ' . $reason, 400);
+            }
         }
 
         if ($status < 200 || $status > 299) {
@@ -120,6 +124,17 @@ class ApiClient
         $this->curl->get($url);
 
         return $this->handleResponse();
+    }
+
+    public function readCart(string $url, int $storeId): array
+    {
+        $this->setIdempotencyKey(null);
+        $cart = $this->get($url, [], $storeId);
+        // Associative JSON decoding alone cannot distinguish products: {} from products: [].
+        if ($this->curl->getStatus() !== 200 || !is_array(json_decode($this->curl->getBody())->products ?? null)) {
+            throw new ApiException('Invalid loyalty cart snapshot.', 502);
+        }
+        return $cart;
     }
 
     /**

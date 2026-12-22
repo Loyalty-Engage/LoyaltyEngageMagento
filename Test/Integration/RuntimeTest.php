@@ -9,6 +9,8 @@ use LoyaltyEngage\LoyaltyShop\Model\EventOutbox;
 use LoyaltyEngage\LoyaltyShop\Model\MutationJournal;
 use LoyaltyEngage\LoyaltyShop\Model\CustomerLoyaltyDataProvider;
 use LoyaltyEngage\LoyaltyShop\Model\Queue\PurchaseConsumer;
+use LoyaltyEngage\LoyaltyShop\Model\Queue\FreeProductRemoveConsumer;
+use LoyaltyEngage\LoyaltyShop\Model\PhysicalCartReconciler;
 use LoyaltyEngage\LoyaltyShop\Service\ApiClient;
 use LoyaltyEngage\LoyaltyShop\Service\ApiException;
 use LoyaltyEngage\LoyaltyShop\Service\ApiRejectionException;
@@ -852,11 +854,105 @@ class RuntimeTest extends TestCase
         self::assertStringContainsString('Waiting', $row['last_error']);
     }
 
+    public static function removalResponses(): array
+    {
+        $empty = ['products' => [], 'availableCoins' => 100, 'reservedCoins' => 0];
+        $other = ['sku' => 'OTHER', 'quantity' => 2, 'coinPrice' => 10];
+        return [
+            'empty' => [400, $empty, 'sent'],
+            'other product' => [400, ['products' => [$other], 'reservedCoins' => 20] + $empty, 'sent'],
+            'still present' => [400, ['products' => [['sku' => 'GIFT'] + $other], 'reservedCoins' => 20] + $empty, 'failed'],
+            'inconsistent coins' => [400, ['reservedCoins' => 100] + $empty, 'failed'],
+            'bad row' => [400, ['products' => [null]] + $empty, 'failed'],
+            'incomplete' => [400, ['products' => []], 'failed'],
+            'missing quantity' => [400, ['products' => [['sku' => 'OTHER', 'coinPrice' => 10]]] + $empty, 'failed'],
+            'case variant' => [400, ['products' => [['sku' => 'gift'] + $other], 'reservedCoins' => 20] + $empty, 'failed'],
+            'GET timeout' => [400, null, 'failed'],
+            'authentication' => [401, null, 'failed'],
+            'transient' => [503, null, 'pending'],
+            'normal' => [200, null, 'sent'],
+        ];
+    }
+
+    /** @dataProvider removalResponses */
+    public function testRemovalDelivery(int $status, ?array $cart, string $expected): void
+    {
+        $payload = ['email' => 'test@example.invalid', 'store_id' => $this->storeId,
+            'quote_id' => 878140, 'removal_id' => 1498016, 'sku' => 'GIFT', 'quantity' => 1];
+        $this->outbox->publish(FreeProductRemoveConsumer::TOPIC, json_encode($payload));
+        $api = $this->createMock(ApiClient::class);
+        $delete = $api->expects(self::once())->method('delete')
+            ->with('https://example.invalid/api/v1/loyalty/shop/fixture/cart/remove',
+                ['sku' => 'GIFT', 'quantity' => 1], $this->storeId);
+        if ($status !== 200) {
+            $delete->willThrowException(new ApiException('Loyalty Engage returned HTTP ' . $status, $status));
+        }
+        $read = $api->expects($status === 400 ? self::once() : self::never())->method('readCart')
+            ->with('https://example.invalid/api/v1/loyalty/shop/fixture/cart', $this->storeId);
+        if ($cart === null) {
+            $read->willThrowException(new ApiException('timeout', 504));
+        } else {
+            $read->willReturn($cart);
+        }
+        $worker = $this->worker($api);
+        $worker->execute();
+        $worker->execute();
+        $row = $this->outbox->find(FreeProductRemoveConsumer::TOPIC, $payload);
+        self::assertSame($expected, $row['status']);
+        self::assertSame(1, (int) $row['attempts']);
+        if ($expected !== 'sent') {
+            self::assertSame('Loyalty Engage returned HTTP ' . $status, $row['last_error']);
+        }
+    }
+
+    public function testLegacyFailedRemovalIsRecoveredOnlyForMatchingCustomerAndQuote(): void
+    {
+        $payload = ['email' => 'test@example.invalid', 'store_id' => $this->storeId,
+            'quote_id' => 878140, 'removal_id' => 1498016, 'sku' => 'GIFT', 'quantity' => 1];
+        $this->outbox->publish(FreeProductRemoveConsumer::TOPIC, json_encode($payload));
+        $id = (int) $this->outbox->find(FreeProductRemoveConsumer::TOPIC, $payload)['entity_id'];
+        $quote = self::$om->create(\Magento\Quote\Model\Quote::class)->setStoreId($this->storeId)
+            ->setId(878140)->setCustomerEmail($payload['email']);
+        $api = $this->createMock(ApiClient::class);
+        $api->expects(self::never())->method('delete');
+        $empty = ['products' => [], 'reservedCoins' => 0, 'availableCoins' => 100];
+        $api->expects(self::once())->method('readCart')->willReturn($empty);
+        $recovery = new PhysicalCartReconciler($this->resource, $api, $this->createMock(Data::class));
+        self::assertFalse($recovery->recoverRemoval($quote, 'GIFT', $id));
+        foreach ([401, 400] as $status) {
+            $this->db->update($this->outbox->table(), ['status' => 'failed',
+                'last_error' => 'Loyalty Engage returned HTTP ' . $status], ['entity_id = ?' => $id]);
+            if ($status === 401) {
+                self::assertFalse($recovery->recoverRemoval($quote, 'GIFT', $id));
+            }
+        }
+        self::assertFalse($recovery->recoverRemoval($quote, 'OTHER', $id));
+        self::assertFalse($recovery->recoverRemoval((clone $quote)->setId(878141), 'GIFT', $id));
+        self::assertFalse($recovery->recoverRemoval((clone $quote)->setCustomerEmail('x@example.invalid'), 'GIFT', $id));
+        self::assertFalse($recovery->recoverRemoval((clone $quote)->setStoreId($this->storeId + 1), 'GIFT', $id));
+        self::assertTrue($recovery->recoverRemoval($quote, 'GIFT', $id));
+        self::assertFalse($recovery->recoverRemoval($quote, 'GIFT', $id));
+        self::assertSame('sent', $this->outbox->find(FreeProductRemoveConsumer::TOPIC, $payload)['status']);
+
+        // A manual retry between reading the failed event and finishing GET must win.
+        $this->db->update($this->outbox->table(), ['status' => 'failed',
+            'last_error' => 'Loyalty Engage rejected the request: QUANTITY_INVALID'], ['entity_id = ?' => $id]);
+        $racingApi = $this->createMock(ApiClient::class);
+        $racingApi->expects(self::once())->method('readCart')->willReturnCallback(function () use ($id, $empty) {
+            $this->db->update($this->outbox->table(), ['status' => 'pending'], ['entity_id = ?' => $id]);
+            return $empty;
+        });
+        $recovery = new PhysicalCartReconciler($this->resource, $racingApi, $this->createMock(Data::class));
+        self::assertFalse($recovery->recoverRemoval($quote, 'GIFT', $id));
+        self::assertSame('pending', $this->outbox->find(FreeProductRemoveConsumer::TOPIC, $payload)['status']);
+    }
+
     private function worker(ApiClient $api, bool $enabled = true): DeliverEvents
     {
         $helper = $this->createMock(Data::class);
         $helper->method('isLoyaltyEngageEnabled')->willReturn(true);
         $helper->method('isPurchaseExportEnabled')->willReturn($enabled);
+        $helper->method('hashEmail')->willReturn('fixture');
         $helper->method('getApiUrl')->willReturn('https://example.invalid');
         $lock = $this->createMock(LockManagerInterface::class);
         $lock->method('lock')->willReturn(true);
@@ -865,7 +961,9 @@ class RuntimeTest extends TestCase
         return new DeliverEvents($this->resource, $this->outbox, $lock, $api, new NullLogger(),
             self::$om->get(\LoyaltyEngage\LoyaltyShop\Model\OrderData::class),
             self::$om->get(\LoyaltyEngage\LoyaltyShop\Model\CreditmemoData::class), $maintenance,
-            [PurchaseConsumer::TOPIC => new PurchaseConsumer($helper, $api)]);
+            [PurchaseConsumer::TOPIC => new PurchaseConsumer($helper, $api),
+                FreeProductRemoveConsumer::TOPIC => new FreeProductRemoveConsumer($helper, $api,
+                    new PhysicalCartReconciler($this->resource, $api, $helper))]);
     }
 
     public function testFreeShippingUsesQuoteCustomerAndStoreWithoutSession(): void
